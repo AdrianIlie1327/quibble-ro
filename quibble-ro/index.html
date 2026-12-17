@@ -63,9 +63,12 @@ select{width:100%;font:inherit;font-weight:700;padding:10px;border:3px solid var
 .namebox{background:var(--card);border:3px solid var(--ink);border-radius:16px;padding:10px 14px;margin:14px 0 18px;box-shadow:4px 4px 0 var(--ink);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .namebox input{margin:0;padding:8px 12px;box-shadow:none;flex:1;min-width:140px}
 .chip.me{background:color-mix(in srgb,var(--c1) 45%,var(--card))}
+.qr{display:flex;flex-direction:column;align-items:center;gap:8px;margin:4px 0 20px}.qr img{width:220px;height:220px;image-rendering:pixelated;background:#fff;border:3px solid var(--ink);border-radius:16px;box-shadow:5px 5px 0 var(--ink)}
 </style></head><body><div id="app"></div>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>window.Peer||document.write('<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"><\/script>')</script>
+<script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>window.qrcode||document.write('<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"><\/script>')</script>
 <script>
 // Prefix for PeerJS IDs on the public PeerJS server. It keeps your games apart from other copies of this app
 // that might use the same numeric code. Change it to any short unique text if you like (letters, numbers, dashes).
@@ -154,7 +157,7 @@ async function start(){cleanupNet();const seq=++netSeq;S.solo=false;S.host=true;
  if(!quiz.length){S.host=false;S.err='Adaugă cel puțin o întrebare cu 2+ răspunsuri.';return render()}
  S.code=S.hc;S.ans={};S.players=[];S.game={...gcfg(quiz),pw:S.hp.toUpperCase()};S.view='joining';render();
  try{const p=await createPeer(PEER_PREFIX+S.code,seq);if(seq!==netSeq)return;peer=p;peer.on('connection',c=>{if(seq!==netSeq){try{c.close()}catch(e){}return}c.on('error',e=>{if(seq===netSeq){S.err=e?.message||'Conexiunea cu un jucător a eșuat.';render()}});c.on('data',m=>{if(seq!==netSeq||!m||typeof m!=='object')return;if(m.type==='join'){if(String(m.code)!==S.code||String(m.pw||'').toUpperCase()!==S.game?.pw){sendConn(c,{type:'error',message:'Cod de joc sau parolă greșită.'});setTimeout(()=>{try{c.close()}catch(e){}},120);return}if(S.game?.phase==='end'){sendConn(c,{type:'error',message:'Acest quiz s-a încheiat deja.'});setTimeout(()=>{try{c.close()}catch(e){}},120);return}connections.set(String(m.id),c);c.__playerId=String(m.id);hostMessage(m);sendConn(c,{type:'state',game:S.game,players:S.players})}else if((m.type==='answer'||m.type==='rename'||m.type==='leave')&&connections.get(String(m.id))===c){hostMessage(m)}});c.on('close',()=>{if(seq!==netSeq)return;const id=c.__playerId;if(id){connections.delete(id);S.players=S.players.filter(x=>x.id!==id);broadcast();checkAll();render()}})});S.view='game';render()}catch(e){if(seq!==netSeq)return;cleanupNet();S.host=false;S.game=null;S.view='setup';if(!S.err)S.err=e.message||'Jocul nu a putut porni.';render()}}
-async function join(){cleanupNet();const seq=++netSeq;S.name=(S.name||'').trim()||'Jucător';S.err='';S.renaming=false;S.confirmLeave=false;
+async function join(){cleanupNet();const seq=++netSeq;S.fromQr=false;S.name=(S.name||'').trim()||'Jucător';S.err='';S.renaming=false;S.confirmLeave=false;
  if(!/^\d{2,5}$/.test(S.cd||''))return(S.err='Codul are între 2 și 5 cifre.',render());
  if(!/^[A-Za-z0-9]{2}$/.test(S.pw||''))return(S.err='Parola trebuie să aibă exact 2 litere sau cifre.',render());
  S.code=S.cd;S.host=false;S.solo=false;S.ans={};S.game=null;S.view='joining';render();
@@ -259,12 +262,17 @@ function saveRename(){const n=(document.getElementById('rn')?.value??S.renameVal
 const backBtn=(txt,fn)=>h('button',{class:'back',onclick:fn},txt);
 const cfmBar=(msg,yesTxt,onYes)=>S.confirmLeave?h('div',{class:'cfm'},h('span',{},msg),h('div',{class:'acts'},h('button',{class:'sbtn no',onclick:onYes},yesTxt),h('button',{class:'sbtn',onclick:()=>{S.confirmLeave=false;render()}},'Rămâi'))):null;
 const siteLink=()=>/^https?:$/.test(location.protocol)&&!/^(localhost|127\.|\[::1\])/.test(location.hostname)?location.host+location.pathname.replace(/index\.html$/,''):'';
+// Join link with the code and password filled in, shown as a QR code in the host's lobby
+const joinUrl=()=>/^https?:$/.test(location.protocol)&&S.game?location.origin+location.pathname.replace(/index\.html$/,'')+'?c='+S.code+'&p='+S.game.pw:'';
+const qrBox=()=>{const u=joinUrl();if(!u||!window.qrcode)return null;try{const q=qrcode(0,'M');q.addData(u);q.make();return h('div',{class:'qr'},h('img',{src:q.createDataURL(8,2),alt:'Cod QR pentru intrarea în joc'}),h('div',{class:'sub'},'Scanează cu telefonul ca să intri'))}catch(e){return null}};
+{const P=new URLSearchParams(location.search),c=P.get('c')||'',p=P.get('p')||'';if(/^\d{2,5}$/.test(c))S.cd=c;if(/^[A-Za-z0-9]{2}$/.test(p))S.pw=p.toUpperCase();S.fromQr=!!(S.cd&&S.pw);if(location.search)try{history.replaceState(null,'',location.pathname)}catch(e){}}
 function render(){clearInterval(S.tick);const sy=scrollY;const A=[];const g=S.game;
  if(S.view==='setup'){A.push(...setupView())}
  else if(S.view==='home'||(!g&&!S.host&&S.view!=='joining')){A.push(h('div',{class:'brand'},h('span',{},'quibble'),h('i',{},'?')),
   h('label',{},'Numele tău'),h('input',{placeholder:'ex. Ana',value:S.name,maxlength:16,autocomplete:'off',oninput:e=>S.name=e.target.value}),
   h('div',{},h('label',{},'Codul jocului'),h('input',{placeholder:'72553',value:S.cd||'',maxlength:5,inputmode:'numeric',autocomplete:'off',style:'text-align:center;font-size:24px',oninput:fix('cd',/\D/g),onkeydown:e=>{if(e.key==='Enter')join()}})),
   h('div',{},h('label',{},'Parolă'),h('input',{placeholder:'A7',value:S.pw||'',maxlength:2,autocomplete:'off',style:'text-align:center;font-size:24px;text-transform:uppercase',oninput:fix('pw',/[^A-Za-z0-9]/g),onkeydown:e=>{if(e.key==='Enter')join()}})),
+  S.fromQr&&!S.err&&h('div',{class:'note'},'Codul și parola sunt deja completate. Scrie-ți numele și apasă „Intră în joc”.'),
   S.err&&h('p',{style:'color:var(--no)'},S.err),h('button',{class:'btn mint',onclick:join},'Intră în joc'),
   h('button',{class:'btn violet',onclick:()=>{S.view='setup';S.err='';S.hc=S.hc||String(1000+Math.random()*9000|0);render()}},'Organizează un joc'))}
  else if(S.view==='joining'||!g){const cancelJoin=()=>leaveTo(S.host?'setup':'home');
@@ -281,6 +289,7 @@ function render(){clearInterval(S.tick);const sy=scrollY;const A=[];const g=S.ga
    h('h2',{class:'ctr'},S.host?'Intră cu acest cod':'Ești înăuntru! Așteptăm gazda.'),
    h('div',{class:'tiles'},[...S.code].map((c,i)=>h('b',{style:'background:'+COL[i]+';animation-delay:'+i*.08+'s'},c))),
    S.host&&h('p',{class:'sub ctr'},'Parolă: '+g.pw),
+   S.host&&qrBox(),
    S.host&&siteLink()&&h('p',{class:'sub ctr'},'Jucătorii deschid: '+siteLink()),
    !S.host&&(S.renaming?h('div',{class:'namebox'},
      h('input',{id:'rn',placeholder:'Numele tău',value:S.renameVal,maxlength:16,autocomplete:'off',oninput:e=>{S.renameVal=e.target.value},onkeydown:e=>{if(e.key==='Enter')saveRename();else if(e.key==='Escape'){S.renaming=false;render()}}}),
